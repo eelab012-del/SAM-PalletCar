@@ -1,0 +1,12 @@
+## Visual Studio
+.vs/
+*.user
+*.suo
+
+## Build output
+bin/
+obj/
+
+## Windows
+Thumbs.db
+Desktop.ini
