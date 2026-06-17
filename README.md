@@ -46,6 +46,18 @@ Open `WpfApp4.sln` in Visual Studio 2022 and build in **Debug** or **Release** c
 5. Click **GENERATE**. SolidWorks will open, update, and save the model automatically.
 6. Use the **DRAWING / PDF / STEP** buttons to export.
 
+## Project structure
+
+```
+WpfApp4/
+├── App.xaml / App.xaml.cs       — application entry point
+├── MainWindow.xaml               — UI layout
+├── MainWindow.xaml.cs            — business logic & SolidWorks API calls
+├── WpfApp4.csproj                — project file (.NET 8, WPF)
+├── Templates/                    — place SLDASM + SLDDRW templates here
+└── *.png                         — logo and preview images
+```
+
 ## Developed by
 
 [BVM Engineering College](https://www.bvmengineering.ac.in) · DM Lab  
