@@ -1,23 +1,13 @@
-﻿// ── Error fixes applied ───────────────────────────────────────────────────────
-//  1. FolderBrowserDialog / System.Windows.Forms  → replaced with
-//     Microsoft.Win32.OpenFolderDialog (built into WPF/.NET 8, no WinForms needed)
-//  2. Marshal.GetActiveObject  → not in .NET 8 Core;
-//     replaced with ROT-based helper using Marshal.BindToMoniker
-//  3. GetBomManager / BomManager / swBomStructure_e  → these SW2026 managed-API
-//     members don't exist; replaced with the classic Feature-scan approach that
-//     works on all SW versions
-//  4. "double cannot convert to string" in ValidateInputs  → was caused by
-//     assigning pcLength etc. (double) to projectName (string) on the same line;
-//     separated the assignments so types match
-// ─────────────────────────────────────────────────────────────────────────────
-
+﻿
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
-using Microsoft.Win32;                          // OpenFolderDialog — no WinForms needed
+using System.Windows.Input;
+using Microsoft.Win32;                          // OpenFolderDialog
 using SolidWorks.Interop.sldworks;
 using SolidWorks.Interop.swconst;
 
@@ -25,20 +15,11 @@ namespace SAM
 {
     public partial class MainWindow : Window
     {
-        // ── Template paths (relative to executable) ──────────────────────
-        private static string _assemblyTemplatePath =
-            Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
-                         "Templates", "PalletTemplate.SLDASM");
-        // Path to user‑selected assembly template (overrides default if set)
-        private static string AssemblyTemplatePath => string.IsNullOrEmpty(_assemblyTemplatePath) ? TemplateAssemblyFallback : _assemblyTemplatePath;
-        private static readonly string TemplateAssemblyFallback = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Templates", "PalletTemplate.SLDASM");
-
-        private static string _drawingTemplatePath =
-            Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
-                         "Templates", "PalletTemplate.SLDDRW");
-        // Path to user‑selected drawing template (overrides default if set)
-        private static string DrawingTemplatePath => string.IsNullOrEmpty(_drawingTemplatePath) ? TemplateDrawingFallback : _drawingTemplatePath;
-        private static readonly string TemplateDrawingFallback = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Templates", "PalletTemplate.SLDDRW");
+        // ── Template paths — fixed, relative to executable ───────────────
+        private static readonly string AssemblyTemplatePath =
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Templates", "PalletTemplate.SLDASM");
+        private static readonly string DrawingTemplatePath =
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Templates", "PalletTemplate.SLDDRW");
 
         // ── Cached SolidWorks instance ────────────────────────────────────
         private SldWorks? _swApp;
@@ -47,11 +28,59 @@ namespace SAM
         private string _generatedAssemblyPath = string.Empty;
         private string _generatedDrawingPath = string.Empty;
 
+        // ── Input tab order (Enter key advances through this sequence) ────
+        private List<TextBox> _tabOrder = null!;
+
         // ─────────────────────────────────────────────────────────────────
         public MainWindow()
         {
             InitializeComponent();
             VerifyTemplates();
+
+            _tabOrder = new List<TextBox>
+            {
+                txtProjectName,
+                txtPCLength, txtPCWidth, txtPCThickness,
+                txtRibPitchL, txtRibPitchW,
+                txtPinDiameter, txtPinHoleCenter,
+                txtWheelCenter, txtWheelFF, txtWheelCenterHeight,
+                txtLugThickness, txtLugHeight
+            };
+
+            foreach (TextBox tb in _tabOrder)
+            {
+                tb.KeyDown += InputBox_KeyDown;
+                tb.PreviewKeyDown += InputBox_PreviewKeyDown;
+            }
+        }
+
+        // ══════════════════════════════════════════════════════════════════
+        //  ENTER KEY NAVIGATION
+        // ══════════════════════════════════════════════════════════════════
+
+        private void InputBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Enter) return;
+            e.Handled = true;
+
+            int idx = _tabOrder.IndexOf((TextBox)sender);
+            if (idx >= 0 && idx < _tabOrder.Count - 1)
+                _tabOrder[idx + 1].Focus();
+            else
+                Generate_Click(sender, new RoutedEventArgs());
+        }
+
+        private void InputBox_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Back) return;
+
+            var tb = (TextBox)sender;
+            if (tb.Text.Length > 0) return; // let TextBox handle normal delete
+
+            e.Handled = true;
+            int idx = _tabOrder.IndexOf(tb);
+            if (idx > 0)
+                _tabOrder[idx - 1].Focus();
         }
 
         // ══════════════════════════════════════════════════════════════════
@@ -60,10 +89,6 @@ namespace SAM
 
         private void VerifyTemplates()
         {
-            // Update UI fields with current template paths
-            txtAssemblyTemplate.Text = AssemblyTemplatePath;
-            txtDrawingTemplate.Text = DrawingTemplatePath;
-
             bool ok = File.Exists(AssemblyTemplatePath) && File.Exists(DrawingTemplatePath);
 
             dotTemplate.Fill = ok
@@ -95,32 +120,6 @@ namespace SAM
                 txtOutputFolder.Text = dlg.FolderName;
         }
 
-        private void BrowseAssembly_Click(object sender, RoutedEventArgs e)
-        {
-            OpenFileDialog dlg = new()
-            {
-                Title = "Select Assembly Template (.SLDASM)",
-                Filter = "SolidWorks Assembly|*.SLDASM",
-                Multiselect = false
-            };
-            if (dlg.ShowDialog() == true)
-            {
-                txtAssemblyTemplate.Text = dlg.FileName;
-                _assemblyTemplatePath = dlg.FileName; // store user‑selected path
-            }
-        }
-
-        private void BrowseDrawing_Click(object sender, RoutedEventArgs e)
-        {
-            OpenFileDialog dlg = new()
-            {
-                Title = "Select Drawing Template (.SLDDRW)",
-                Filter = "SolidWorks Drawing|*.SLDDRW",
-                Multiselect = false
-            };
-            if (dlg.ShowDialog() == true)
-                txtDrawingTemplate.Text = dlg.FileName;
-        }
 
         // ══════════════════════════════════════════════════════════════════
         //  GENERATE — main workflow
@@ -143,7 +142,8 @@ namespace SAM
                     out double lugHeight,
                     out double ribPitchL,
                     out double ribPitchW,
-                    out double wearPlate))
+                    out double wearPlate,
+                    out double wheelType))
                 return;
 
             if (!File.Exists(AssemblyTemplatePath) || !File.Exists(DrawingTemplatePath))
@@ -160,7 +160,12 @@ namespace SAM
                 // 3. Create project folder
                 string projectFolder = Path.Combine(outputFolder, projectName);
 
-                if (Directory.Exists(projectFolder))
+                bool isRegenerate = string.Equals(
+                    _generatedAssemblyPath,
+                    Path.Combine(projectFolder, $"{projectName}.SLDASM"),
+                    StringComparison.OrdinalIgnoreCase);
+
+                if (Directory.Exists(projectFolder) && !isRegenerate)
                 {
                     MessageBoxResult confirm = MessageBox.Show(
                         $"Folder already exists:\n{projectFolder}\n\nOverwrite?",
@@ -171,13 +176,18 @@ namespace SAM
 
                 Directory.CreateDirectory(projectFolder);
 
-                // 4. Copy & rename templates
-                _generatedAssemblyPath = Path.Combine(projectFolder, $"{projectName}.SLDASM");
-                _generatedDrawingPath = Path.Combine(projectFolder, $"{projectName}.SLDDRW");
+                // 4. Close any previously opened generated documents, then copy templates
+                string newAssemblyPath = Path.Combine(projectFolder, $"{projectName}.SLDASM");
+                string newDrawingPath  = Path.Combine(projectFolder, $"{projectName}.SLDDRW");
+
+                CloseGeneratedDocuments(newAssemblyPath, newDrawingPath);
 
                 SetActivity("Copying template files…");
-                File.Copy(AssemblyTemplatePath, _generatedAssemblyPath, overwrite: true);
-                File.Copy(DrawingTemplatePath, _generatedDrawingPath, overwrite: true);
+                File.Copy(AssemblyTemplatePath, newAssemblyPath, overwrite: true);
+                File.Copy(DrawingTemplatePath,  newDrawingPath,  overwrite: true);
+
+                _generatedAssemblyPath = newAssemblyPath;
+                _generatedDrawingPath  = newDrawingPath;
 
                 // 5. Connect to SolidWorks
                 SetActivity("Connecting to SolidWorks 2026…");
@@ -224,18 +234,35 @@ namespace SAM
                 UpdateGlobalVariable(swModel, "Rib Pitch L", ribPitchL);
                 UpdateGlobalVariable(swModel, "Rib Pitch W", ribPitchW);
                 UpdateGlobalVariable(swModel, "Wear Plate", wearPlate);
+                UpdateGlobalVariable(swModel, "Wheel Type", wheelType);
 
-                // 8. Force rebuild
+                // 8. Evaluate equations then rebuild all components + assembly
                 SetActivity("Rebuilding model…");
-                swModel.ForceRebuild3(false);
+                RebuildAssemblyFully(swModel);
 
-                // 9. Save
+                // 9. Save assembly
                 SetActivity("Saving assembly…");
                 swModel.Save3(
                     (int)swSaveAsOptions_e.swSaveAsOptions_Silent,
                     ref errors, ref warnings);
 
-                // 10. Write log
+                // 10. Open drawing, rebuild, save — ensures drawing reflects updated assembly
+                SetActivity("Updating drawing…");
+                ModelDoc2 swDrawing = (ModelDoc2)_swApp.OpenDoc6(
+                    _generatedDrawingPath,
+                    (int)swDocumentTypes_e.swDocDRAWING,
+                    (int)swOpenDocOptions_e.swOpenDocOptions_Silent,
+                    "", ref errors, ref warnings);
+
+                if (swDrawing != null)
+                {
+                    swDrawing.ForceRebuild3(true);
+                    swDrawing.Save3(
+                        (int)swSaveAsOptions_e.swSaveAsOptions_Silent,
+                        ref errors, ref warnings);
+                }
+
+                // 11. Write log
                 WriteLog(projectFolder, projectName,
                          pcLength, pcWidth, pcThickness,
                          pinDiameter, pinHoleCenter,
@@ -299,6 +326,69 @@ namespace SAM
         }
 
         // ══════════════════════════════════════════════════════════════════
+        //  CLOSE PREVIOUSLY GENERATED DOCUMENTS
+        //  Must close drawing before assembly (drawing references assembly).
+        //  Swallows all exceptions — if SW already closed them, that's fine.
+        // ══════════════════════════════════════════════════════════════════
+
+        private void CloseGeneratedDocuments(string newAssemblyPath, string newDrawingPath)
+        {
+            if (_swApp == null) return;
+
+            // Paths to close: the previously generated files AND the new target
+            // paths (in case a prior run left them open under the same name).
+            var toClose = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                _generatedDrawingPath,   // old drawing (close before old assembly)
+                newDrawingPath,          // new target drawing
+                _generatedAssemblyPath,  // old assembly
+                newAssemblyPath          // new target assembly
+            };
+            toClose.Remove(string.Empty);
+
+            // Close drawings first, then assemblies
+            foreach (string path in toClose)
+            {
+                if (!path.EndsWith(".SLDDRW", StringComparison.OrdinalIgnoreCase)) continue;
+                try { _swApp.CloseDoc(path); } catch { }
+            }
+            foreach (string path in toClose)
+            {
+                if (!path.EndsWith(".SLDASM", StringComparison.OrdinalIgnoreCase)) continue;
+                try { _swApp.CloseDoc(path); } catch { }
+            }
+        }
+
+        // ══════════════════════════════════════════════════════════════════
+        //  FULL ASSEMBLY REBUILD
+        //  Correct order: evaluate equations → rebuild each part component
+        //  → rebuild assembly (all configs). This matches Ctrl+Q behaviour.
+        // ══════════════════════════════════════════════════════════════════
+
+        private static void RebuildAssemblyFully(ModelDoc2 swModel)
+        {
+            // 1. Force the equation manager to evaluate all equations first
+            EquationMgr eqMgr = (EquationMgr)swModel.GetEquationMgr();
+            eqMgr.EvaluateAll();
+
+            // 2. Rebuild every component (part/sub-assembly) inside the assembly
+            AssemblyDoc swAsm = (AssemblyDoc)swModel;
+            object[] components = (object[])swAsm.GetComponents(false); // false = top-level only
+            if (components != null)
+            {
+                foreach (object compObj in components)
+                {
+                    Component2 comp = (Component2)compObj;
+                    ModelDoc2? compModel = (ModelDoc2?)comp.GetModelDoc2();
+                    compModel?.ForceRebuild3(true);
+                }
+            }
+
+            // 3. Rebuild the assembly itself across all configurations
+            swModel.ForceRebuild3(true);
+        }
+
+        // ══════════════════════════════════════════════════════════════════
         //  UPDATE GLOBAL VARIABLE
         // ══════════════════════════════════════════════════════════════════
 
@@ -310,9 +400,9 @@ namespace SAM
             EquationMgr eqMgr = (EquationMgr)swModel.GetEquationMgr();
             int count = eqMgr.GetCount();
 
-            // Wear Plate is a unitless flag (0 or 1) — no "mm" suffix
-            bool isFlag = variableName.Equals("Wear Plate",
-                              StringComparison.OrdinalIgnoreCase);
+            // Wear Plate and Wheel Type are unitless flags (0 or 1) — no "mm" suffix
+            bool isFlag = variableName.Equals("Wear Plate", StringComparison.OrdinalIgnoreCase)
+                       || variableName.Equals("Wheel Type", StringComparison.OrdinalIgnoreCase);
 
             // Use invariant culture so decimals always use "." not ","
             string valueStr = value.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -327,13 +417,16 @@ namespace SAM
                 if (eq.StartsWith($"\"{variableName}\"",
                         StringComparison.OrdinalIgnoreCase))
                 {
-                    eqMgr.Equation[i] = newEquation;
+                    // Delete and re-add: more reliable than direct assignment,
+                    // ensures SolidWorks marks the equation as dirty for rebuild.
+                    eqMgr.Delete(i);
+                    eqMgr.Add2(i, newEquation, false); // false = don't solve yet; batch solve later
                     return;
                 }
             }
 
-            // Variable not found in equations — add it
-            eqMgr.Add2(-1, newEquation, true);
+            // Variable not found — add it
+            eqMgr.Add2(-1, newEquation, false);
         }
 
         // ══════════════════════════════════════════════════════════════════
@@ -499,6 +592,7 @@ namespace SAM
             txtRibPitchL.Clear();
             txtRibPitchW.Clear();
             cmbWearPlate.SelectedIndex = 0;
+            cmbWheelType.SelectedIndex = 0;
 
             _generatedAssemblyPath = string.Empty;
             _generatedDrawingPath = string.Empty;
@@ -528,7 +622,8 @@ namespace SAM
             out double lugHeight,
             out double ribPitchL,
             out double ribPitchW,
-            out double wearPlate)
+            out double wearPlate,
+            out double wheelType)
         {
             // ── Initialize all outs to their defaults ─────────────────────
             projectName = string.Empty;   // string — separate from the doubles below
@@ -546,6 +641,7 @@ namespace SAM
             ribPitchL = 0;
             ribPitchW = 0;
             wearPlate = 0;
+            wheelType = 0;
 
             // ── Project name ──────────────────────────────────────────────
             projectName = txtProjectName.Text.Trim();
@@ -579,6 +675,7 @@ namespace SAM
             if (!ParseField(txtRibPitchW, "Rib Pitch W", out ribPitchW)) return false;
 
             wearPlate = cmbWearPlate.SelectedIndex == 0 ? 1 : 0;
+            wheelType = cmbWheelType.SelectedIndex;   // 40 LBS = 0, 60 LBS = 1
             return true;
         }
 
